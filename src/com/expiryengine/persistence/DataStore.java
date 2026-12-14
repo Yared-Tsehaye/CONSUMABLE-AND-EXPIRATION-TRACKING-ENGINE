@@ -10,4 +10,14 @@ public class DataStore implements Serializable {
     public Inventory getInventory(){return inventory;} public AuthService getAuth(){return auth;}
     public List<Supplier> getSuppliers(){return suppliers;} public List<Sale> getSales(){return sales;}
     public List<Alert> getAlerts(){return alerts;}
+    public void refreshAlerts(){
+        alerts.clear(); java.time.LocalDate t=java.time.LocalDate.now();
+        for(Batch b:inventory.getBatches()){
+            ExpiryStatus st=inventory.checkExpiry(b,t);
+            String iname=inventory.findItem(b.getItemId()).map(Item::getName).orElse("?");
+            if(st==ExpiryStatus.EXPIRED) alerts.add(new Alert(b.getBatchNo(),iname,Alert.Level.EXPIRED,"EXPIRED - quarantine "+b.getBatchNo()));
+            else if(st==ExpiryStatus.NEAR_EXPIRY) alerts.add(new Alert(b.getBatchNo(),iname,Alert.Level.NEAR_EXPIRY,"Near-expiry ("+b.daysToExpiry(t)+" days) "+b.getBatchNo()));
+        }
+        for(Item i:inventory.lowStock()) alerts.add(new Alert("-",i.getName(),Alert.Level.LOW_STOCK,"Low stock: "+i.getName()+" qty="+inventory.totalQty(i.getItemId())));
+    }
 }
