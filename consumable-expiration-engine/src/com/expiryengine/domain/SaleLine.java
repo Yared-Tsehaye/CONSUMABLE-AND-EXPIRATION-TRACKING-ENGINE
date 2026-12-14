@@ -8,3 +8,5 @@ public class SaleLine implements Serializable {
     public String getItemId(){return itemId;} public String getBatchNo(){return batchNo;}
     public String getItemName(){return itemName;} public double getQty(){return qty;} public double getLineTotal(){return lineTotal;}
 }
+
+
