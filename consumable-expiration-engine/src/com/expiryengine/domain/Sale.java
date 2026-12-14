@@ -11,3 +11,9 @@ public class Sale implements Serializable {
     public String getSaleId(){return saleId;} public String getCashierId(){return cashierId;} public LocalDateTime getDate(){return date;}
     public void commit(){ if(blocked) throw new IllegalStateException("Blocked sale cannot commit: "+blockReason); }
 }
+
+
+
+
+
+
