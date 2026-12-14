@@ -13,3 +13,4 @@ public class Supplier implements Serializable {
     public String getPhone(){return phone;} public int getLeadTimeDays(){return leadTimeDays;}
     @Override public String toString(){ return name+" ["+supplierId+"]"; }
 }
+
