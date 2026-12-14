@@ -20,4 +20,13 @@ public class DataStore implements Serializable {
         }
         for(Item i:inventory.lowStock()) alerts.add(new Alert("-",i.getName(),Alert.Level.LOW_STOCK,"Low stock: "+i.getName()+" qty="+inventory.totalQty(i.getItemId())));
     }
+    public void save(File f) throws IOException{
+        File tmp=new File(f.getAbsolutePath()+".tmp");
+        try(ObjectOutputStream o=new ObjectOutputStream(new FileOutputStream(tmp))){ o.writeObject(this); }
+        if(!tmp.renameTo(f)){ java.nio.file.Files.move(tmp.toPath(),f.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+    }
+    public static DataStore load(File f) throws Exception{
+        if(!f.exists()) return new DataStore();
+        try(ObjectInputStream o=new ObjectInputStream(new FileInputStream(f))){ return (DataStore)o.readObject(); }
+    }
 }
