@@ -16,3 +16,5 @@ public class Alert implements Serializable {
     public String getMessage(){return message;} public boolean isAck(){return ack;}
     public LocalDateTime getRaisedAt(){return raisedAt;} public String getAckReason(){return ackReason;}
 }
+
+
