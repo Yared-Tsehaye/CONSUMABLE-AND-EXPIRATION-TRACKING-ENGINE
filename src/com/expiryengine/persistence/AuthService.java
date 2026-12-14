@@ -10,5 +10,7 @@ public class AuthService implements Serializable {
         if(u!=null&&u.login(password)){ audit("LOGIN_OK "+username); return u; }
         audit("LOGIN_FAIL "+username); return null;
     }
+    public Collection<User> allUsers(){ return Collections.unmodifiableCollection(users.values()); }
     public void audit(String s){ auditLog.add(java.time.LocalDateTime.now()+" "+s); }
+    public List<String> getAuditLog(){ return Collections.unmodifiableList(auditLog); }
 }
