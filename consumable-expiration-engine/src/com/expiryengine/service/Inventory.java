@@ -73,3 +73,5 @@ public class Inventory implements Serializable {
     public List<Item> getItems(){ return Collections.unmodifiableList(items); }
     public List<Batch> getBatches(){ return Collections.unmodifiableList(batches); }
 }
+
+
