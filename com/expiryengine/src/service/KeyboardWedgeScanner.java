@@ -1,13 +1,6 @@
 package com.expiryengine.service;
 
 import com.expiryengine.domain.ScannerInput;
-
-/**
- * Member 3 - Sagni: keyboard-wedge scanner (USB scanners type the code).
- * FR-03. Enhancements: trims whitespace/newlines scanners append,
- * accepts "BARCODE|BATCH|EXP" QR payloads by returning the raw string
- * (callers split on '|'), rejects too-short scans with a clear message.
- */
 public class KeyboardWedgeScanner implements ScannerInput {
 
     @Override
@@ -19,7 +12,6 @@ public class KeyboardWedgeScanner implements ScannerInput {
         return s;
     }
 
-    /** Split a QR payload like "100001|B-AMX-01|2026-08-01" into parts. */
     public static String[] splitPayload(String code) {
         if (code == null) return new String[0];
         return code.split("\\|");

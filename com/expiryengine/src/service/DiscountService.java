@@ -7,10 +7,6 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Member 4 - Yoseph: near-expiry discount policy. FR-07.
- * Default: any category within 7 days -> 20% off. Admin can tune rules in UI.
- */
 public class DiscountService implements Serializable {
 
     private List<DiscountRule> rules = new ArrayList<DiscountRule>();

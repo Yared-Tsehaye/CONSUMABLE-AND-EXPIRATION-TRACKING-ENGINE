@@ -15,11 +15,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Member 3 - Sagni: CSV import/export with FULL-FILE validation. FR-11.
- * A file with any bad row is rejected entirely with line-numbered errors,
- * so half-imports can never corrupt stock.
- */
 public class CsvUtil {
 
     public static void exportItems(File f, Inventory inv) throws Exception {

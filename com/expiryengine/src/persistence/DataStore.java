@@ -22,10 +22,6 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Member 3 - Sagni: local persistence (atomic save, audit, backup). FR-11.
- * Single expiry.db file, saved atomically via tmp+move. No external DB needed.
- */
 public class DataStore implements Serializable {
 
     private Inventory inventory = new Inventory();

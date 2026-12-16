@@ -3,8 +3,12 @@ import java.io.Serializable; import java.security.MessageDigest;
 public abstract class User implements Serializable {
     protected String userId,username,passwordHash; protected Role role; protected boolean active=true;
     protected User(String username,String rawPassword,Role role){
+        this(username,username,rawPassword,role);
+    }
+    protected User(String userId,String username,String rawPassword,Role role){
         if(username==null||username.isBlank()) throw new IllegalArgumentException("username required");
-        this.userId=username.trim().toLowerCase(); this.username=username.trim();
+        this.userId=(userId==null||userId.isBlank())?username.trim().toLowerCase():userId.trim().toLowerCase();
+        this.username=username.trim();
         this.passwordHash=hash(rawPassword); this.role=role;
     }
     public static String hash(String raw){

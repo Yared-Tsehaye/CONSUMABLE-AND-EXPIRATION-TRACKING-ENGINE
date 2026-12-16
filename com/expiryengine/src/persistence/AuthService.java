@@ -14,11 +14,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Member 3 - Sagni: SHA-256 login, roles, audit. FR-10.
- * Enhancements: create/deactivate/reset-password, blocked-attempt audit,
- * last-login tracking note in audit log, permission helper.
- */
 public class AuthService implements Serializable {
 
     private Map<String, User> users = new LinkedHashMap<String, User>();
