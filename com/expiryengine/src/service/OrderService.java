@@ -1,174 +1,91 @@
 package com.expiryengine.service;
 
-import com.expiryengine.domain.*;
+import com.expiryengine.domain.Batch;
+import com.expiryengine.domain.ExpiryStatus;
+import com.expiryengine.domain.Item;
+import com.expiryengine.domain.PurchaseOrder;
+import com.expiryengine.domain.Supplier;
+
 import java.time.LocalDate;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
 
 public class OrderService {
-    private final Inventory inventory;
-    private final Map<String, Supplier> suppliersById = new HashMap<>();
 
-    public static class ReorderSuggestion {
-        private final Item item;
-        private final Supplier supplier;
-        private final String supplierRef;
-        private final double currentQty;
-        private final double suggestedQty;
-        private final double estimatedCost;
-        private final LocalDate expectedArrival;
-        private final String reason;
+    private Inventory inv;
+    private List<Supplier> suppliers;
 
-        public ReorderSuggestion(Item item, Supplier supplier, String supplierRef,
-                double currentQty, double suggestedQty, double estimatedCost,
-                LocalDate expectedArrival, String reason) {
-            this.item = item;
-            this.supplier = supplier;
-            this.supplierRef = supplierRef;
-            this.currentQty = currentQty;
-            this.suggestedQty = suggestedQty;
-            this.estimatedCost = estimatedCost;
-            this.expectedArrival = expectedArrival;
-            this.reason = reason;
-        }
-
-        public Item getItem() {
-            return item;
-        }
-
-        public Supplier getSupplier() {
-            return supplier;
-        }
-
-        public String getSupplierRef() {
-            return supplierRef;
-        }
-
-        public double getCurrentQty() {
-            return currentQty;
-        }
-
-        public double getSuggestedQty() {
-            return suggestedQty;
-        }
-
-        public double getEstimatedCost() {
-            return estimatedCost;
-        }
-
-        public LocalDate getExpectedArrival() {
-            return expectedArrival;
-        }
-
-        public String getReason() {
-            return reason;
-        }
-
-        @Override
-        public String toString() {
-            return String.format("%s [%s] | Qty: %.2f -> Order: %.2f | Est: %.2f | Supplier: %s | Reason: %s",
-                    item.getName(), item.getItemId(), currentQty, suggestedQty, estimatedCost, supplierRef, reason);
-        }
+    public OrderService(Inventory inv, List<Supplier> suppliers) {
+        this.inv = inv;
+        this.suppliers = suppliers;
     }
 
-    public OrderService(Inventory inventory) {
-        if (inventory == null) {
-            throw new IllegalArgumentException("Inventory cannot be null");
-        }
-        this.inventory = inventory;
+    public static class Suggestion {
+        public String itemId;
+        public String itemName;
+        public String supplier;
+        public String msg;
+        public double qty;
     }
 
-    public OrderService(Inventory inventory, Collection<Supplier> suppliers) {
-        this(inventory);
-        registerSuppliers(suppliers);
-    }
-
-    public void registerSupplier(Supplier supplier) {
-        if (supplier != null) {
-            suppliersById.put(supplier.getSupplierId(), supplier);
-        }
-    }
-
-    public void registerSuppliers(Collection<Supplier> suppliers) {
-        if (suppliers != null) {
-            for (Supplier s : suppliers) {
-                registerSupplier(s);
+    public List<Suggestion> reorderSuggestions() {
+        List<Suggestion> out = new ArrayList<Suggestion>();
+        LocalDate t = LocalDate.now();
+        for (Item i : inv.getItems()) {
+            double q = inv.totalQty(i.getItemId());
+            boolean low = q <= i.getMinStockLevel();
+            boolean hasNearOrExp = false;
+            long minDays = Long.MAX_VALUE;
+            for (Batch b : inv.getBatchesForItem(i.getItemId())) {
+                ExpiryStatus st = inv.checkExpiry(b, t);
+                if (st != ExpiryStatus.SAFE)
+                    hasNearOrExp = true;
+                minDays = Math.min(minDays, b.daysToExpiry(t));
+            }
+            if (low || hasNearOrExp) {
+                Suggestion s = new Suggestion();
+                s.itemId = i.getItemId();
+                s.itemName = i.getName();
+                s.qty = Math.round(Math.max(i.getMinStockLevel() * 2 - q, 1) * 1000.0) / 1000.0;
+                Supplier sup = findSup(i.getSupplierId());
+                s.supplier = (sup == null) ? "(no supplier)" : sup.supply() + " ETA " + sup.leadTime(t);
+                String daysTxt = (minDays == Long.MAX_VALUE) ? "no batches" : ("min " + minDays + "d left");
+                s.msg = (low ? "LOW-STOCK " : "") + (hasNearOrExp ? "EXPIRING " : "")
+                        + "on-hand=" + q + " | " + daysTxt;
+                out.add(s);
             }
         }
+        return out;
     }
 
-    public List<ReorderSuggestion> generateReorderSuggestions(LocalDate today) {
-        if (today == null) {
-            throw new IllegalArgumentException("Date cannot be null");
-        }
+    public PurchaseOrder createOrder(String itemId, double qty, LocalDate expected) {
+        Item it = inv.findItem(itemId).orElseThrow(() -> new IllegalArgumentException("Unknown item"));
+        Supplier sup = findSup(it.getSupplierId());
+        return new PurchaseOrder(itemId, it.getName(), qty,
+                (sup == null) ? null : sup.getSupplierId(),
+                (sup == null) ? "(no supplier)" : sup.getName(), expected);
+    }
 
-        Set<String> lowStockIds = new HashSet<>();
-        for (Item low : inventory.lowStock()) {
-            lowStockIds.add(low.getItemId());
-        }
+    /** Receiving an order mints a real Batch so stock actually grows. */
+    public Batch receiveOrder(PurchaseOrder po, String batchNo, LocalDate mfg, LocalDate exp, String location) {
+        if (po == null)
+            throw new IllegalArgumentException("Order required");
+        if (po.getStatus() == PurchaseOrder.Status.RECEIVED)
+            throw new IllegalArgumentException("Order already received");
+        if (po.getStatus() == PurchaseOrder.Status.CANCELLED)
+            throw new IllegalArgumentException("Order was cancelled");
+        Batch b = new Batch(batchNo, po.getItemId(), mfg, exp, po.getQty(), location);
+        inv.addBatch(b);
+        po.setStatus(PurchaseOrder.Status.RECEIVED);
+        return b;
+    }
 
-        Map<String, Integer> expiredCountByItem = new HashMap<>();
-        Map<String, Double> expiredQtyByItem = new HashMap<>();
-        for (Batch b : inventory.expiredBatches(today)) {
-            expiredCountByItem.merge(b.getItemId(), 1, Integer::sum);
-            expiredQtyByItem.merge(b.getItemId(), b.getQty(), Double::sum);
-        }
-
-        Map<String, Integer> nearExpiryCountByItem = new HashMap<>();
-        for (Batch b : inventory.nearExpiryBatches(today)) {
-            nearExpiryCountByItem.merge(b.getItemId(), 1, Integer::sum);
-        }
-
-        List<ReorderSuggestion> suggestions = new ArrayList<>();
-
-        for (Item item : inventory.getItems()) {
-            String id = item.getItemId();
-            boolean isLow = lowStockIds.contains(id);
-            int expCount = expiredCountByItem.getOrDefault(id, 0);
-            int nearCount = nearExpiryCountByItem.getOrDefault(id, 0);
-
-            if (!isLow && expCount == 0 && nearCount == 0) {
-                continue;
-            }
-
-            List<String> reasons = new ArrayList<>();
-            if (isLow)
-                reasons.add("LOW_STOCK");
-            if (expCount > 0)
-                reasons.add("EXPIRED_BATCHES(" + expCount + ")");
-            if (nearCount > 0)
-                reasons.add("NEAR_EXPIRY(" + nearCount + ")");
-
-            double currentQty = inventory.totalQty(id);
-            double lostToExpiry = expiredQtyByItem.getOrDefault(id, 0.0);
-            double targetStock = Math.max(item.getMinStockLevel() * 2.0, item.getMinStockLevel() + lostToExpiry);
-            double rawOrderQty = Math.max(0.0, targetStock - currentQty);
-            if (rawOrderQty == 0.0 && (expCount > 0 || nearCount > 0 || isLow)) {
-                rawOrderQty = Math.max(1.0, item.getMinStockLevel());
-            }
-
-            double suggestedQty = item.getPricingMode() == PricingMode.UNIT
-                    ? Math.ceil(rawOrderQty)
-                    : SalesService.round2(rawOrderQty);
-
-            double estimatedCost = SalesService.round2(item.calculatePrice(suggestedQty));
-
-            Supplier supplier = suppliersById.get(item.getSupplierId());
-            String supplierRef = supplier != null
-                    ? supplier.toString() + (supplier.getPhone().isBlank() ? "" : " (" + supplier.getPhone() + ")")
-                    : (item.getSupplierId() != null ? "SupplierID:" + item.getSupplierId() : "Unassigned");
-            LocalDate expectedArrival = supplier != null ? supplier.leadTime(today) : today;
-
-            suggestions.add(new ReorderSuggestion(
-                    item,
-                    supplier,
-                    supplierRef,
-                    SalesService.round2(currentQty),
-                    suggestedQty,
-                    estimatedCost,
-                    expectedArrival,
-                    String.join(" + ", reasons)));
-        }
-
-        return suggestions;
+    private Supplier findSup(String id) {
+        if (id == null || suppliers == null)
+            return null;
+        for (Supplier s : suppliers)
+            if (s.getSupplierId().equals(id))
+                return s;
+        return null;
     }
 }

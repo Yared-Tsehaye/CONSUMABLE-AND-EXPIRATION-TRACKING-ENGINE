@@ -1,160 +1,174 @@
 package com.expiryengine.service;
 
-import com.expiryengine.domain.*;
+import com.expiryengine.domain.Batch;
+import com.expiryengine.domain.ExpiryStatus;
+import com.expiryengine.domain.Item;
+import com.expiryengine.domain.Sale;
+import com.expiryengine.domain.SaleLine;
+
 import java.time.LocalDate;
-import java.util.*;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public class SalesService {
-    private final Inventory inventory;
-    private final List<Sale> completedSales = new ArrayList<>();
 
-    public SalesService(Inventory inventory) {
-        if (inventory == null) {
-            throw new IllegalArgumentException("Inventory cannot be null");
-        }
-        this.inventory = inventory;
+    private Inventory inv;
+    private DiscountService discounts;
+
+    public SalesService(Inventory inv) {
+        this(inv, new DiscountService());
     }
 
-    public static double round2(double value) {
-        return Math.round(value * 100.0) / 100.0;
+    public SalesService(Inventory inv, DiscountService discounts) {
+        if (inv == null)
+            throw new IllegalArgumentException("Inventory required");
+        this.inv = inv;
+        this.discounts = (discounts == null) ? new DiscountService() : discounts;
+    }
+
+    public static class SaleResult {
+        public Sale sale;
+        public boolean needNearConfirm;
+        public String msg;
+    }
+
+    public SaleResult buildSale(String cashierId, Map<String, Double> batchQty, boolean nearConfirmed) {
+        SaleResult r = new SaleResult();
+        Sale s = new Sale(cashierId);
+        LocalDate today = LocalDate.now();
+        boolean hasNear = false;
+
+        if (batchQty == null || batchQty.isEmpty()) {
+            s.setBlocked(true, "Sale has no lines");
+            r.sale = s;
+            r.msg = "Add at least one line";
+            return r;
+        }
+
+        for (Map.Entry<String, Double> e : batchQty.entrySet()) {
+            String bno = (e.getKey() == null) ? "" : e.getKey().trim();
+            Batch b = null;
+            for (Batch x : inv.getBatches())
+                if (x.getBatchNo().equals(bno)) {
+                    b = x;
+                    break;
+                }
+            if (b == null) {
+                s.setBlocked(true, "Unknown batch " + bno);
+                r.sale = s;
+                r.msg = "Unknown batch: " + bno;
+                return r;
+            }
+            double q = (e.getValue() == null) ? 0 : e.getValue();
+            if (q <= 0) {
+                s.setBlocked(true, "Qty must be > 0");
+                r.sale = s;
+                r.msg = "Bad qty for " + bno;
+                return r;
+            }
+            if (q - b.getQty() > 0.000001) {
+                s.setBlocked(true, "Insufficient stock in " + b.getBatchNo());
+                r.sale = s;
+                r.msg = "Insufficient stock in " + b.getBatchNo();
+                return r;
+            }
+            ExpiryStatus st = inv.checkExpiry(b, today);
+            if (st == ExpiryStatus.EXPIRED) {
+                s.setBlocked(true, "Expired batch blocked: " + b.getBatchNo());
+                r.sale = s;
+                r.msg = "BLOCKED: expired " + b.getBatchNo();
+                return r;
+            }
+            if (st == ExpiryStatus.NEAR_EXPIRY)
+                hasNear = true;
+
+            Item it = inv.findItem(b.getItemId())
+                    .orElseThrow(() -> new IllegalStateException("Item missing for batch " + bno));
+            double gross;
+            try {
+                gross = it.calculatePrice(q);
+            } catch (IllegalArgumentException ex) {
+                s.setBlocked(true, ex.getMessage());
+                r.sale = s;
+                r.msg = ex.getMessage();
+                return r;
+            }
+            double pct = discounts.bestPercent(it, b.daysToExpiry(today), st == ExpiryStatus.NEAR_EXPIRY);
+            double disc = discounts.discountedTotal(gross, pct);
+            double net = Math.round((gross - disc) * 100.0) / 100.0;
+            s.addLine(new SaleLine(b.getItemId(), b.getBatchNo(), it.getName(), q,
+                    it.getUnitPrice(), disc, net));
+        }
+
+        if (hasNear && !nearConfirmed) {
+            r.sale = s;
+            r.needNearConfirm = true;
+            r.msg = "NEAR-EXPIRY items in cart: tick the confirm checkbox to proceed"
+                    + " (discount applied automatically).";
+            return r;
+        }
+        try {
+            s.commit();
+        } catch (IllegalStateException ex) {
+            r.sale = s;
+            r.msg = ex.getMessage();
+            return r;
+        }
+        r.sale = s;
+        r.msg = "OK total=" + String.format("%.2f", s.total());
+        return r;
     }
 
     /**
-     * Calculates total for a single item and quantity according to its PricingMode
-     * (UNIT or WEIGHT), rounded to 2 decimal places.
+     * Convenience: build FEFO plan from item barcodes (barcode -> qty),
+     * expanding to batch lines before calling buildSale.
      */
-    public double calculateLineTotal(Item item, double quantity) {
-        if (item == null) {
-            throw new IllegalArgumentException("Item cannot be null");
-        }
-        if (quantity <= 0) {
-            throw new IllegalArgumentException("Quantity must be greater than 0");
-        }
-        if (item.getPricingMode() == PricingMode.UNIT) {
-            // Ensure whole units when priced by UNIT
-            double roundedQty = Math.round(quantity);
-            if (Math.abs(quantity - roundedQty) > 1e-9) {
-                throw new IllegalArgumentException("UNIT item requires whole quantity: " + item.getName());
+    public Map<String, Double> expandBarcodesToBatches(Map<String, Double> barcodeQty) {
+        Map<String, Double> out = new LinkedHashMap<String, Double>();
+        LocalDate today = LocalDate.now();
+        for (Map.Entry<String, Double> e : barcodeQty.entrySet()) {
+            String code = e.getKey();
+            // direct batch number?
+            boolean isBatch = false;
+            for (Batch b : inv.getBatches())
+                if (b.getBatchNo().equals(code))
+                    isBatch = true;
+            if (isBatch) {
+                out.put(code, e.getValue());
+                continue;
+            }
+            Item it = inv.findByBarcode(code)
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown barcode/batch: " + code));
+            Map<String, Double> plan = inv.fefoPlan(it.getItemId(), e.getValue(), today);
+            for (Map.Entry<String, Double> p : plan.entrySet()) {
+                Double prev = out.get(p.getKey());
+                out.put(p.getKey(), (prev == null ? 0 : prev) + p.getValue());
             }
         }
-        double raw = item.calculatePrice(quantity);
-        return round2(raw);
+        return out;
     }
 
-    /**
-     * Validates a batch against the expiry gate on the given date.
-     * Blocks the sale if any target batch is EXPIRED.
-     */
-    public ExpiryStatus enforceExpiryGate(Sale sale, Batch batch, LocalDate today) {
-        if (sale == null || batch == null || today == null) {
-            throw new IllegalArgumentException("Sale, batch, and date are required");
-        }
-        ExpiryStatus status = inventory.checkExpiry(batch, today);
-        if (status == ExpiryStatus.EXPIRED) {
-            String reason = "Expired batch [" + batch.getBatchNo() + "] for item [" + batch.getItemId()
-                    + "] (expired " + batch.getExpDate() + ")";
-            sale.setBlocked(true, reason);
-        }
-        return status;
-    }
-
-    /**
-     * Adds an item line to a Sale using FEFO batch ordering and expiry gate checks.
-     * If a batch is EXPIRED, marks the Sale as blocked with a reason.
-     */
-    public void addItemToSale(Sale sale, String itemId, double quantity, LocalDate today) {
-        if (sale == null) {
-            throw new IllegalArgumentException("Sale cannot be null");
-        }
-        Item item = inventory.findItem(itemId)
-                .orElseThrow(() -> new IllegalArgumentException("Item not found: " + itemId));
-
-        double lineTotal = calculateLineTotal(item, quantity);
-        List<Batch> fefoBatches = inventory.fefoSort(item.getItemId());
-
-        // Find first batch with positive quantity; inspect expiry status
-        Batch chosenBatch = null;
-        double available = inventory.totalQty(item.getItemId());
-        for (Batch b : fefoBatches) {
-            if (b.getQty() > 0) {
-                chosenBatch = b;
-                break;
-            }
-        }
-
-        if (chosenBatch == null || available < quantity) {
-            sale.setBlocked(true, "Insufficient stock for item [" + item.getName() + "]");
-            return;
-        }
-
-        ExpiryStatus status = enforceExpiryGate(sale, chosenBatch, today);
-        if (status == ExpiryStatus.EXPIRED) {
-            return;
-        }
-
-        sale.addLine(new SaleLine(item.getItemId(), chosenBatch.getBatchNo(), item.getName(), quantity, lineTotal));
-    }
-
-    /**
-     * Commits a POS sale: verifies not blocked, checks batch expiry & availability
-     * again,
-     * deducts quantities from batches, calls sale.commit(), and records the
-     * completed sale.
-     */
-    public void commitSale(Sale sale, LocalDate today) {
-        if (sale == null) {
-            throw new IllegalArgumentException("Sale cannot be null");
-        }
-        if (sale.isBlocked()) {
-            sale.commit(); // throws IllegalStateException with blockReason
-        }
-        if (sale.getLines().isEmpty()) {
-            throw new IllegalStateException("Cannot commit an empty sale");
-        }
-
-        // First pass: check expiry gate and stock availability before mutating batches
-        Map<String, Batch> batchByKey = new HashMap<>();
-        for (SaleLine line : sale.getLines()) {
-            List<Batch> itemBatches = inventory.getBatchesForItem(line.getItemId());
-            Batch target = null;
-            for (Batch b : itemBatches) {
-                if (b.getBatchNo().equals(line.getBatchNo())) {
-                    target = b;
+    public void applyCommit(Sale s) {
+        for (SaleLine l : s.getLines()) {
+            for (Batch b : inv.getBatches()) {
+                if (b.getBatchNo().equals(l.getBatchNo())) {
+                    b.adjustQty(-l.getQty());
                     break;
                 }
             }
-            if (target == null) {
-                sale.setBlocked(true, "Batch not found: " + line.getBatchNo());
-                sale.commit();
-            }
-
-            ExpiryStatus status = enforceExpiryGate(sale, target, today);
-            if (status == ExpiryStatus.EXPIRED) {
-                sale.commit();
-            }
-
-            if (target.getQty() < line.getQty()) {
-                sale.setBlocked(true, "Insufficient qty in batch [" + target.getBatchNo() + "]");
-                sale.commit();
-            }
-            batchByKey.put(line.getItemId() + "::" + line.getBatchNo(), target);
         }
-
-        // Second pass: deduct quantities
-        for (SaleLine line : sale.getLines()) {
-            Batch target = batchByKey.get(line.getItemId() + "::" + line.getBatchNo());
-            target.adjustQty(-line.getQty());
-        }
-
-        sale.commit();
-        completedSales.add(sale);
     }
 
-    public double getSaleTotalRounded(Sale sale) {
-        return sale == null ? 0.0 : round2(sale.total());
-    }
-
-    public List<Sale> getCompletedSales() {
-        return Collections.unmodifiableList(completedSales);
+    /** Void a committed sale: restock every line. */
+    public void voidSale(Sale s) {
+        for (SaleLine l : s.getLines()) {
+            for (Batch b : inv.getBatches()) {
+                if (b.getBatchNo().equals(l.getBatchNo())) {
+                    b.adjustQty(l.getQty());
+                    break;
+                }
+            }
+        }
+        s.setVoided(true);
     }
 }
