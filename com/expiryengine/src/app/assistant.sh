@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-API_KEY="${GEMINI_API_KEY:-$DEFAULT_KEY}"
+API_KEY="${AI_API_KEY:-$DEFAULT_KEY}"
 QUESTION="${1:-}"
 IMAGE_PATH="${2:-}"
 
