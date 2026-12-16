@@ -64,7 +64,7 @@ Demo data included: medicines, dairy, grocery + sample batches (some near-expire
 ## Project layout
  
 ```
-com/expiryengine/src
+src/expiryengine/com
   app/          Main.java (entry point, seeds demo data)
   domain/       Item, Batch, Sale, Supplier, User, ...
   service/      Inventory (FEFO), SaleService, DiscountService, ReportService, ...
