@@ -1,15 +1,5 @@
 package com.expiryengine.domain;
-w();
-    }
 
-    public Type getType() { return type; }
-    public String getBatchNo() { return batchNo; }
-    public String getItemName() { return itemName; }
-    public double getQty() { return qty; }
-    public String getReason() { return reason; }
-    public String getBy() { return by; }
-    public LocalDateTime getAt() { return at; }
-}
 
 import java.io.Serializable;
 import java.time.LocalDateTime;
@@ -34,4 +24,14 @@ public class StockMovement implements Serializable {
         this.qty = qty;
         this.reason = (reason == null) ? "" : reason;
         this.by = (by == null) ? "" : by;
-        this.at = LocalDateTime.no
+        this.at = LocalDateTime.now();
+    }
+
+    public Type getType() { return type; }
+    public String getBatchNo() { return batchNo; }
+    public String getItemName() { return itemName; }
+    public double getQty() { return qty; }
+    public String getReason() { return reason; }
+    public String getBy() { return by; }
+    public LocalDateTime getAt() { return at; }
+}
